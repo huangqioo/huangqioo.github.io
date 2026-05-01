@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>数独生成 带删除提示</title>
+<style>
+* {margin: 0; padding: 0; box-sizing: border-box;}
+body {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 20px;
+  background: #f0f2f5;
+  font-family: sans-serif;
+}
+#btnGen {
+  padding: 10px 24px;
+  font-size: 16px;
+  border: none;
+  background: #2385bb;
+  color: #fff;
+  border-radius: 6px;
+  cursor: pointer;
+  margin-bottom: 15px;
+}
+/* 9x9数独盘 + 3×3加粗分隔线 */
+#sudokuBoard {
+  display: grid;
+  grid-template-columns: repeat(9, 42px);
+  margin-bottom: 20px;
+  border: 3px solid #333;
+}
+.cell {
+  width: 42px;
+  height: 42px;
+  background: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 20px;
+  user-select: none;
+  border: 1px solid #ddd;
+}
+/* 3×3 竖线加粗 */
+.cell:nth-child(3n+1) { border-left: 3px solid #333; }
+.cell:nth-child(3n)   { border-right: 3px solid #333; }
+/* 3×3 横线加粗 */
+.cell:nth-child(n+19):nth-child(-n+27),
+.cell:nth-child(n+46):nth-child(-n+54) {
+  border-bottom: 3px solid #333;
+}
+.cell:nth-child(n+1):nth-child(-n+9),
+.cell:nth-child(n+28):nth-child(-n+36),
+.cell:nth-child(n+55):nth-child(-n+63) {
+  border-top: 3px solid #333;
+}
+
+.cell.fixed {
+  background: #e8edf2;
+  font-weight: bold;
+}
+.cell.selected {
+  background: #cbe8fb;
+}
+/* 3×3数字键盘 */
+#numKeyboard {
+  display: grid;
+  grid-template-columns: repeat(3, 55px);
+  gap: 8px;
+}
+.keyBtn {
+  width: 55px;
+  height: 55px;
+  font-size: 22px;
+  border: 1px solid #ccc;
+  border-radius: 8px;
+  background: #fff;
+  cursor: pointer;
+}
+.keyBtn.del {
+  background: #ff6b6b;
+  color: #fff;
+  border-color: #ff6b6b;
+}
+.keyBtn.disabled {
+  background: #eee;
+  color: #bbb;
+  cursor: not-allowed;
+}
+</style>
+</head>
+<body>
+
+<button id="btnGen">生成新数独</button>
+<div id="sudokuBoard"></div>
+<div id="numKeyboard"></div>
+
+<script>
+const boardEl = document.getElementById('sudokuBoard');
+const keyBoardEl = document.getElementById('numKeyboard');
+const btnGen = document.getElementById('btnGen');
+
+let cells = [];
+let selectedCell = null;
+let board = Array(81).fill(0);
+let fixedCells = new Set();
+
+// 初始化3×3数字键盘 1-9 + 删除键
+function initKeyboard() {
+  keyBoardEl.innerHTML = '';
+  let nums = [1,2,3,4,5,6,7,8,9,'删'];
+  nums.forEach(n => {
+    let btn = document.createElement('button');
+    btn.className = 'keyBtn';
+    if(n === '删') btn.classList.add('del');
+    btn.dataset.num = n;
+    btn.innerText = n;
+    btn.onclick = () => n === '删' ? delNum() : inputNum(n);
+    keyBoardEl.appendChild(btn);
+  });
+}
+
+// 初始化9×9格子
+function initBoardDom() {
+  boardEl.innerHTML = '';
+  cells = [];
+  for(let i = 0; i < 81; i++) {
+    let cell = document.createElement('div');
+    cell.className = 'cell';
+    cell.dataset.idx = i;
+    cell.onclick = () => selectCell(cell);
+    boardEl.appendChild(cell);
+    cells.push(cell);
+  }
+}
+
+// 选中格子
+function selectCell(cell) {
+  cells.forEach(c => c.classList.remove('selected'));
+  selectedCell = cell;
+  cell.classList.add('selected');
+  refreshKeyboard();
+}
+
+// 刷新键盘：禁用已存在数字
+function refreshKeyboard() {
+  if(!selectedCell) return;
+  let idx = +selectedCell.dataset.idx;
+  let used = getUsedNumbers(idx);
+  let keys = keyBoardEl.querySelectorAll('.keyBtn');
+  keys.forEach(btn => {
+    let num = btn.dataset.num;
+    if(num === '删') return;
+    if(used.has(+num)) {
+      btn.classList.add('disabled');
+    } else {
+      btn.classList.remove('disabled');
+    }
+  });
+}
+
+// 获取当前行列九宫已用数字
+function getUsedNumbers(idx) {
+  let row = Math.floor(idx / 9);
+  let col = idx % 9;
+  let used = new Set();
+
+  // 同行
+  for(let c = 0; c < 9; c++) {
+    let val = board[row * 9 + c];
+    if(val) used.add(val);
+  }
+  // 同列
+  for(let r = 0; r < 9; r++) {
+    let val = board[r * 9 + col];
+    if(val) used.add(val);
+  }
+  // 同九宫
+  let sr = Math.floor(row / 3) * 3;
+  let sc = Math.floor(col / 3) * 3;
+  for(let r = sr; r < sr + 3; r++) {
+    for(let c = sc; c < sc + 3; c++) {
+      let val = board[r * 9 + c];
+      if(val) used.add(val);
+    }
+  }
+  return used;
+}
+
+// 键盘填数
+function inputNum(num) {
+  if(!selectedCell) {
+    alert('请先选择一个格子');
+    return;
+  }
+  let idx = +selectedCell.dataset.idx;
+  if(fixedCells.has(idx)) {
+    alert('题目固定数字，不能修改！');
+    return;
+  }
+  board[idx] = num;
+  renderBoard();
+  refreshKeyboard();
+}
+
+// 删除数字 + 提示
+function delNum() {
+  if(!selectedCell) {
+    alert('请先选择要删除的格子');
+    return;
+  }
+  let idx = +selectedCell.dataset.idx;
+  if(fixedCells.has(idx)) {
+    alert('题目固定数字，不能删除！');
+    return;
+  }
+  if(board[idx] === 0) {
+    alert('当前格子已经是空的，无需删除');
+    return;
+  }
+  if(confirm('确定要清空当前格子的数字吗？')) {
+    board[idx] = 0;
+    renderBoard();
+    refreshKeyboard();
+  }
+}
+
+// 渲染盘面
+function renderBoard() {
+  for(let i = 0; i < 81; i++) {
+    cells[i].innerText = board[i] || '';
+    if(fixedCells.has(i)) {
+      cells[i].classList.add('fixed');
+    } else {
+      cells[i].classList.remove('fixed');
+    }
+  }
+}
+
+// 数独生成：回溯填充 + 挖空
+function genFullSudoku() {
+  let b = Array(81).fill(0);
+  fillSudoku(b, 0);
+  return b;
+}
+
+// 回溯填充完整合法数独
+function fillSudoku(b, idx) {
+  if(idx >= 81) return true;
+  let row = Math.floor(idx / 9);
+  let col = idx % 9;
+  let nums = shuffle([1,2,3,4,5,6,7,8,9]);
+  
+  for(let n of nums) {
+    if(isValid(b, idx, n)) {
+      b[idx] = n;
+      if(fillSudoku(b, idx + 1)) return true;
+      b[idx] = 0;
+    }
+  }
+  return false;
+}
+
+// 校验数字是否合法
+function isValid(b, idx, num) {
+  let row = Math.floor(idx / 9);
+  let col = idx % 9;
+  // 同行
+  for(let c = 0; c < 9; c++) {
+    if(b[row*9 + c] === num) return false;
+  }
+  // 同列
+  for(let r = 0; r < 9; r++) {
+    if(b[r*9 + col] === num) return false;
+  }
+  // 同九宫
+  let sr = Math.floor(row/3)*3;
+  let sc = Math.floor(col/3)*3;
+  for(let r = sr; r < sr+3; r++) {
+    for(let c = sc; c < sc+3; c++) {
+      if(b[r*9 + c] === num) return false;
+    }
+  }
+  return true;
+}
+
+// 随机打乱数组
+function shuffle(arr) {
+  let a = [...arr];
+  for(let i = a.length-1; i > 0; i--) {
+    let j = Math.floor(Math.random() * (i+1));
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+// 生成谜题：挖空部分格子
+function genPuzzle() {
+  let full = genFullSudoku();
+  board = [...full];
+  fixedCells.clear();
+  // 随机挖空45格，难度适中
+  let blank = 45;
+  while(blank > 0) {
+    let idx = Math.floor(Math.random() * 81);
+    if(board[idx] !== 0) {
+      board[idx] = 0;
+      blank--;
+    }
+  }
+  // 记录固定题目数字
+  for(let i = 0; i < 81; i++) {
+    if(board[i] !== 0) fixedCells.add(i);
+  }
+  selectedCell = null;
+  renderBoard();
+}
+
+// 初始化
+initBoardDom();
+initKeyboard();
+btnGen.onclick = genPuzzle;
+// 首次自动生成
+genPuzzle();
+</script>
+</body>
+</html>
